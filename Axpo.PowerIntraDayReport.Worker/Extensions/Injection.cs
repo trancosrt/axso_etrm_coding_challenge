@@ -9,13 +9,11 @@ namespace Axpo.PowerIntraDayReport.Worker.Extensions
     {
         public static IServiceCollection AddWorker(
             this IServiceCollection services,
-            IConfigurationManager configuration)
+            IConfiguration configuration)
         {
             services.AddServices(configuration);
 
-            services.AddSingleton<Scheduler>();
             services.AddHostedService<Scheduler>();
-            services.AddSingleton<IHostedService>(services => services.GetRequiredService<Scheduler>());
 
             return services;
         }

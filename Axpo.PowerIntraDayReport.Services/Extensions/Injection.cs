@@ -9,7 +9,7 @@ namespace Axpo.PowerIntraDayReport.Services.Extensions
     {
         public static IServiceCollection AddServices(
             this IServiceCollection services,
-            IConfigurationManager configuration)
+            IConfiguration configuration)
         {
             services.AddSingleton(configuration);
             services.AddSingleton(TimeProvider.System);

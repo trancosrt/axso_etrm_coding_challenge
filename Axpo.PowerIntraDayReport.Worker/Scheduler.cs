@@ -13,7 +13,7 @@ namespace Axpo.PowerIntraDayReport.Worker
         private const string RetryIntervalSecondsKey = "RetryIntervalSeconds";
         private const string RetryCountKey = "RetryCount";
 
-        private readonly IConfigurationManager _configurationManager;
+        private readonly IConfiguration _configuration;
         private readonly ILogger<Scheduler> _logger;
         private readonly TimeProvider _timeProvider;
         private readonly TimeSpan _reportingInterval;
@@ -27,7 +27,7 @@ namespace Axpo.PowerIntraDayReport.Worker
         private CancellationTokenSource? _retryCancellationTokenSource;
 
         public Scheduler(
-            IConfigurationManager configurationManager,
+            IConfiguration configuration,
             ILogger<Scheduler> logger,
             IReportGeneratorService reportGeneratorService,
             TimeProvider? timeProvider = null,
@@ -36,7 +36,7 @@ namespace Axpo.PowerIntraDayReport.Worker
             int? retryCount = null,
             Func<TimeSpan, CancellationToken, Task>? retryDelayAsync = null)
         {
-            _configurationManager = configurationManager ?? throw new ArgumentNullException(nameof(configurationManager));
+            _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _reportGeneratorService = reportGeneratorService ?? throw new ArgumentNullException(nameof(reportGeneratorService));
             _timeProvider = timeProvider ?? TimeProvider.System;
@@ -45,9 +45,9 @@ namespace Axpo.PowerIntraDayReport.Worker
             // This is mainly a unit testing convenience to avoid actual delays during tests.
             _retryDelayAsync = retryDelayAsync ?? ((delay, cancellationToken) => Task.Delay(delay, _timeProvider, cancellationToken));
 
-            _reportingInterval = reportingInterval ?? ResolveReportingInterval(_configurationManager);
-            _retryInterval = retryInterval ?? ResolveRetryInterval(_configurationManager);
-            _retryCount = retryCount ?? ResolveRetryCount(_configurationManager);
+            _reportingInterval = reportingInterval ?? ResolveReportingInterval(_configuration);
+            _retryInterval = retryInterval ?? ResolveRetryInterval(_configuration);
+            _retryCount = retryCount ?? ResolveRetryCount(_configuration);
             if (_reportingInterval <= TimeSpan.Zero)
             {
                 throw new ArgumentOutOfRangeException(nameof(reportingInterval), "Reporting interval must be positive.");
@@ -226,9 +226,9 @@ namespace Axpo.PowerIntraDayReport.Worker
         }
 
         #region Configuration getters
-        private static TimeSpan ResolveReportingInterval(IConfigurationManager configurationManager)
+        private static TimeSpan ResolveReportingInterval(IConfiguration configuration)
         {
-            var rawValue = configurationManager[ReportingIntervalKey];
+            var rawValue = configuration[ReportingIntervalKey];
 
             if (string.IsNullOrWhiteSpace(rawValue) ||
                 !double.TryParse(rawValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var minutes) || minutes <= 0)
@@ -240,9 +240,9 @@ namespace Axpo.PowerIntraDayReport.Worker
             return TimeSpan.FromMinutes(minutes);
         }
 
-        private static TimeSpan ResolveRetryInterval(IConfigurationManager configurationManager)
+        private static TimeSpan ResolveRetryInterval(IConfiguration configuration)
         {
-            var rawValue = configurationManager[RetryIntervalSecondsKey];
+            var rawValue = configuration[RetryIntervalSecondsKey];
 
             if (string.IsNullOrWhiteSpace(rawValue) ||
                 !double.TryParse(rawValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
@@ -255,9 +255,9 @@ namespace Axpo.PowerIntraDayReport.Worker
             return TimeSpan.FromSeconds(seconds);
         }
 
-        private static int ResolveRetryCount(IConfigurationManager configurationManager)
+        private static int ResolveRetryCount(IConfiguration configuration)
         {
-            var rawValue = configurationManager[RetryCountKey];
+            var rawValue = configuration[RetryCountKey];
 
             if (string.IsNullOrWhiteSpace(rawValue) ||
                 !int.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var retryCount) ||

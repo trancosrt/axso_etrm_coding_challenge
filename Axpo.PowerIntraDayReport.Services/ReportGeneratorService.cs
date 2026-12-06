@@ -8,24 +8,39 @@ namespace Axpo.PowerIntraDayReport.Services
 {
     public class ReportGeneratorService : IReportGeneratorService
     {
-        private const string ReportFilePath = "ReportFilePath";
-        private const string TempFilePath = "TempFilePath";
 
-        private readonly IConfigurationManager _configurationManager;
         private readonly IPowerTradeProvider _powerTradeProvider;
         private readonly IReportWriter _reportWriter;
         private readonly ILogger<ReportGeneratorService> _logger;
+        private readonly string _reportFilePath;
+        private readonly string _tempFilePath;
+
 
         public ReportGeneratorService(
-            IConfigurationManager configurationManager,
+            IConfiguration configuration,
             IPowerTradeProvider powerTradeProvider,
             IReportWriter reportWriter,
             ILogger<ReportGeneratorService> logger)
         {
-            _configurationManager = configurationManager ?? throw new ArgumentNullException(nameof(configurationManager));
             _powerTradeProvider = powerTradeProvider ?? throw new ArgumentNullException(nameof(powerTradeProvider));
             _reportWriter = reportWriter ?? throw new ArgumentNullException(nameof(reportWriter));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+
+            ArgumentNullException.ThrowIfNull(configuration);
+#pragma warning disable CS8601 // Possible null reference assignment.
+            _reportFilePath = configuration["ReportFilePath"];
+            _tempFilePath = configuration["TempFilePath"];
+#pragma warning restore CS8601 // Possible null reference assignment.
+
+            if (string.IsNullOrWhiteSpace(_reportFilePath))
+            {
+                throw new ArgumentException("Report file path is not configured.", "ReportFilePath");
+            }
+
+            if (string.IsNullOrWhiteSpace(_tempFilePath))
+            {
+                throw new ArgumentException("Temporary file path is not configured.", "TempFilePath");
+            }   
         }
 
         public async Task GenerateReportAsync(DateTime reportDate, CancellationToken cancellationToken = default)
@@ -51,21 +66,19 @@ namespace Axpo.PowerIntraDayReport.Services
                 }
 
                 _logger.LogDebug("Aggregating {TradeCount} trades for report date {ReportDate}", tradesToInclude.Count, reportDate);
-                var aggregatedPeriods = TradesAggregatorHelper.AggregateTrades(tradesToInclude, cancellationToken);
-                var reportFilePath = _configurationManager[ReportFilePath];
-                var tempPath = _configurationManager[TempFilePath];
+                var aggregatedPeriods = TradesAggregatorHelper.AggregateTrades(tradesToInclude, cancellationToken);       
 
                 cancellationToken.ThrowIfCancellationRequested();
-                _logger.LogDebug("Writing report for {ReportDate} to {FinalPath}", reportDate, reportFilePath);
+                _logger.LogDebug("Writing report for {ReportDate} to {FinalPath}", reportDate, _reportFilePath);
                 await _reportWriter.WriteReportAsync(
-                    reportDate: tradesToInclude.FirstOrDefault()?.Date ?? DateTime.Now,
+                    reportDate: tradesToInclude.FirstOrDefault()?.Date ?? reportDate,
                     aggregatedPeriods,
-                    reportFilePath,
-                    tempPath,
+                    _reportFilePath,
+                    _tempFilePath,
                     cancellationToken);
 
                 cancellationToken.ThrowIfCancellationRequested();
-                _logger.LogInformation("Report generated successfully for {ReportDate} at {FinalPath}", reportDate, reportFilePath);
+                _logger.LogInformation("Report generated successfully for {ReportDate} at {FinalPath}", reportDate, _reportFilePath);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
