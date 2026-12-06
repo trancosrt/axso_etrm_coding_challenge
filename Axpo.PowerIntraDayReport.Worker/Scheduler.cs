@@ -72,20 +72,50 @@ namespace Axpo.PowerIntraDayReport.Worker
                 _retryInterval.TotalSeconds,
                 _retryCount);
 
+            CancellationTokenSource? currentRunCts = null;
+
             try
             {
-                await ExecuteScheduledProcessAsync(stoppingToken);
-
+                // Each run gets a timeout linked to host shutdown via the cancellation token.
                 using var timer = new PeriodicTimer(_reportingInterval, _timeProvider);
 
-                while (await timer.WaitForNextTickAsync(stoppingToken))
+                // Run once immediately, then wait for each timer tick.
+                // The timer is used to maintain a consistent reporting cadence, while the cancellation token source 
+                // allows each run to be cancelled if it exceeds the reporting interval.
+                do
                 {
-                    await ExecuteScheduledProcessAsync(stoppingToken);
-                }
+                    currentRunCts?.Cancel();
+                    currentRunCts?.Dispose();
+
+                    // Create a new cancellation token source for the current run, linked to the host's stopping token.
+                    // This allows the current run to be cancelled if it exceeds the reporting interval or if the host is stopping.
+                    var runCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                    currentRunCts = runCts;
+                    //This gives each scheduled run a timeout equal to the reporting interval, so
+                    // it does not block the next scheduled run if it hangs or takes too long.
+                    runCts.CancelAfter(_reportingInterval);
+
+                    try
+                    {
+                        await ExecuteScheduledProcessAsync(runCts.Token);
+                    }
+                    catch (OperationCanceledException) when (
+                        !stoppingToken.IsCancellationRequested &&
+                        runCts.IsCancellationRequested)
+                    {
+                        _logger.LogWarning(
+                            "Scheduled report run was cancelled after reaching its {ReportingIntervalMinutes}-minute time limit.",
+                            _reportingInterval.TotalMinutes);
+                    }
+                } while (await timer.WaitForNextTickAsync(stoppingToken));
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 _logger.LogInformation("Scheduler stopping due to cancellation.");
+            }
+            finally
+            {
+                currentRunCts?.Dispose();
             }
         }
 

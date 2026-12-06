@@ -1,109 +1,93 @@
-# Coding Challenge Requirements
+# Implementation
+
 ## Overview
-The power traders require an intra-day report to give them their day ahead power position. The report should output the aggregated volume per hour to a CSV file based upon a configurable schedule.
 
-## Requirements
-1. Must be implemented as a .Net Core (preferably using an in-support version) application using either C# or F# (dotnet new console or dotnet new worker are good possible starting points).
-2. All trade positions must be aggregated per hour (local/wall clock time). Note that for a given day, the actual local start time of the day is 23:00 (11 pm) on the previous day. Local time is in the Europe/London (Dublin, Edinburgh, Lisbon, London in Microsoft Windows) time zone.
-3. CSV output format must be two columns, Local Time (format 24-hour HH:MM e.g. 13:00) and Volume and the first row must be a header row.
-4. CSV filename must be PowerPosition_YYYYMMDD_HHMM.csv where YYYYMMDD is year/month/day e.g. 20141220 for 20 Dec 2014 and HHMM is 24hr time hour and minutes e.g. 1837. The date and time are the local time of extract.
-5. The folder path for storing the CSV file can be either supplied on the command line or read from a configuration file.
-6. An extract must run at a scheduled time interval; every X minutes where the actual interval X is passed on the command line or stored in a configuration file. This extract does not have to run exactly on the minute and can be within +/- 1 minute of the configured interval.
-7. It is not acceptable to miss a scheduled extract.
-8. An extract must run when the application first starts and then run at the interval specified as above.
-9. The application must provide adequate logging for production support to diagnose any issues.
+This Rodrigo Toledo's solution to Axpo's coding challenge.
+This is a .NET 10 worker application that periodically retrieves power trades for a report date, aggregates their period volumes, and writes a CSV power-position report. The reporting cadence, retry policy, and output locations are all configurable via th.
 
-## Additional Notes
-An assembly (.netstandard 2.0) has been provided (PowerService.dll) that must be used to interface with the "trading system". A single interface is provided to retrieve power trades for a specified date. Two methods are provided, one is a synchronous implementation (`IEnumerable<PowerTrade> GetTrades(DateTime date);`) and the other is asynchronous (`Task<IEnumerable<PowerTrade>> GetTradesAsync(DateTime date);`). The implementation can use either of these methods. The class PowerService is the actual implementation of this service. The date argument should be the date to retrieve the power position (volume) for.
-The PowerTrade class contains an array of PowerPeriods for the given day. The period number starts at 1, which is the first period of the day and starts at 23:00 (11 pm) on the previous day. 
-The completed solution must include all source code and be able to be compiled from source. It may be delivered as a cloud storage link to a zip file or a link to a hosted source control repository.
+## How to execute the application
+For a "quick" run, simply compile the application and run it as a Windows console app.
+Make sure you modify the appsettings.json file to match your cadence, retry policy, and file paths (see the Configuration section for further details).
+As per the specs, the application will fetch the current's day trades, aggregate them into a single entry per time period, and create a machine readable CSV file in the configured path (in the ReportFilePath setting). It is worth mentioning that the date the trades are fetched at as well as the date and time in the CSV file name are in London time, regardless of the location and timezone of the machine executing the application. This means that if the application is executed at 7PM EST, the trade dates will be D + 1.
+As mentioned above, the application can also be installed as a Windows service - possibly even installed and executed within a Docker container - although neither of these options has been verified, so no instructions can be provided as this was not specified in the requirements.
 
-## Example
-Given that the call to `PowerService.GetTrades` returns the following trade positions:
+## Projects and responsibilities
 
-**Trade 1**
+- **Axpo.PowerIntraDayReport.Console** contains the host entry point. It loads embedded `appsettings.json` defaults and optionally overlays an external `appsettings.json` beside the application, configures Windows Service hosting, registers the worker, and runs the host.
+- **Axpo.PowerIntraDayReport.Worker** contains `Scheduler` - a `BackgroundService` that triggers report generation immediately and then on a `PeriodicTimer`.
+- **Axpo.PowerIntraDayReport.Services** contains `ReportGeneratorService`, which coordinates trade retrieval, aggregation, and report writing.
+- **Axpo.PowerIntraDayReport.Providers** adapts the supplied `PowerService.dll` API to the application's trade-provider interface.
+- **Axpo.PowerIntraDayReport.Core** contains the application's common code, which currently includes shared models and London-time conversion helper to keep code DRY.
+- **Axpo.PowerIntraDayReport.Writers** formats aggregated periods as CSV and writes the result to a file through a file-system abstraction.
+- **Axpo.PowerIntraDayReport.Tests** contains all NUnit tests (which currently cover aggregation, scheduling, CSV formatting, and file operations).
 
-| Date     | Period | Volume |
-|----------|-------:|-------:|
-| 1/4/2015 |      1 |    100 |
-|          |      2 |    100 |
-|          |      3 |    100 |
-|          |      4 |    100 |
-|          |      5 |    100 |
-|          |      6 |    100 |
-|          |      7 |    100 |
-|          |      8 |    100 |
-|          |      9 |    100 |
-|          |     10 |    100 |
-|          |     11 |    100 |
-|          |     12 |    100 |
-|          |     13 |    100 |
-|          |     14 |    100 |
-|          |     15 |    100 |
-|          |     16 |    100 |
-|          |     17 |    100 |
-|          |     18 |    100 |
-|          |     19 |    100 |
-|          |     20 |    100 |
-|          |     21 |    100 |
-|          |     22 |    100 |
-|          |     23 |    100 |
-|          |     24 |    100 |
+## Runtime flow and dependency injection
 
-**Trade 2**
+1. `Program` creates the generic host, loads configuration, enables Windows Service integration, and calls `AddWorker`.
+2. `AddWorker` registers `Scheduler` as a hosted service and calls `AddServices`, registers the report service, provider and writer components, and `TimeProvider.System`.
+3. The scheduler calls `IReportGeneratorService.GenerateReportAsync` with the current Europe/London time.
+4. `ReportGeneratorService` requests trades from `IPowerTradeProvider`, aggregates them with `TradesAggregatorHelper`, and calls `IReportWriter`.
+5. `PowerTradeProvider` calls the supplied `IPowerService.GetTradesAsync` and maps its trade/period objects to the application's `PowerTrade` and `PowerPeriod` records.
+6. `ReportWriter` formats rows through `IAggregatedPeriodCsvFormatter` and writes the file through `IReportFileSystem`.
 
-| Date     | Period | Volume |
-|----------|-------:|-------:|
-| 1/4/2015 |      1 |     50 |
-|          |      2 |     50 |
-|          |      3 |     50 |
-|          |      4 |     50 |
-|          |      5 |     50 |
-|          |      6 |     50 |
-|          |      7 |     50 |
-|          |      8 |     50 |
-|          |      9 |     50 |
-|          |     10 |     50 |
-|          |     11 |     50 |
-|          |     12 |    -20 |
-|          |     13 |    -20 |
-|          |     14 |    -20 |
-|          |     15 |    -20 |
-|          |     16 |    -20 |
-|          |     17 |    -20 |
-|          |     18 |    -20 |
-|          |     19 |    -20 |
-|          |     20 |    -20 |
-|          |     21 |    -20 |
-|          |     22 |    -20 |
-|          |     23 |    -20 |
-|          |     24 |    -20 |
+The main application-facing interfaces are:
 
-The expected output would be:
+- `IReportGeneratorService`: generates a report for a supplied date and propagates cancellation.
+- `IPowerTradeProvider`: retrieves application-model trades for a date.
+- `IReportWriter`: writes ordered aggregated periods to configured final and temporary directories.
+- `IAggregatedPeriodCsvFormatter`: converts aggregated periods to CSV rows.
+- `IReportFileSystem`: abstracts directory creation, file writing, copying, and deletion.
 
-| Local Time | Volume |
-| ---        | ---:   |
-| 23:00      | 150    |
-| 00:00      | 150    |
-| 01:00      | 150    |
-| 02:00      | 150    |
-| 03:00      | 150    |
-| 04:00      | 150    |
-| 05:00      | 150    |
-| 06:00      | 150    |
-| 07:00      | 150    |
-| 08:00      | 150    |
-| 09:00      | 150    |
-| 10:00      | 80    |
-| 11:00      | 80    |
-| 12:00      | 80    |
-| 13:00      | 80    |
-| 14:00      | 80    |
-| 15:00      | 80    |
-| 16:00      | 80    |
-| 17:00      | 80    |
-| 18:00      | 80    |
-| 19:00      | 80    |
-| 20:00      | 80    |
-| 21:00      | 80    |
-| 22:00      | 80    |
+The provider, report service, writer, and file-system interfaces isolate the orchestration from the supplied trading-system assembly and physical file operations.
+
+These interfaces and abstractions give the system great granularity and isolation, allowing unit testing almost end to end with Moq mocks, from the task scheduler to the trades aggregate CSV writer. The only pieces that cannot be unit tested - for obvious reasons - are the PowerTradeProvider and the ReportFileSystem classes as those are edge abstractions.
+
+To aid with services injection, each library provides it's own Services extensions that declares all libraries requires, sometimes invoking ANOTHER library's extensions.
+
+## Scheduling, retries, and best-effort cancellation
+
+`Scheduler` performs the first report immediately, then waits for `PeriodicTimer` ticks using the configured `ReportingInterval` (minutes). Each report run has a cancellation token source linked to the host shutdown token and configured with `CancelAfter(ReportingInterval)`. If a run exceeds that time and observes cancellation, the scheduler logs a warning and continues to the next timer tick rather than allowing the run's `OperationCanceledException` to fault the hosted service. Host shutdown cancellation is handled separately and ends the scheduler normally.
+
+Ordinary report failures are logged and start a retry chain, controlled by `RetryIntervalSeconds` and `RetryCount`. A later successful scheduled run cancels an outstanding retry chain. Retry delays and report operations receive cancellation tokens so they can stop on run cancellation or host shutdown.
+
+This is deliberately a **best-effort** response to the supplied provider API limitation. The external `IPowerService.GetTradesAsync(DateTime)` method has no cancellation-token parameter, so cancellation cannot interrupt a call that is blocked inside that API. The provider checks the token after the call returns; if cancellation was requested, it stops before mapping trades, aggregation, or writing. Because the scheduler awaits each report run, it does not start overlapping report generations, but an unresponsive provider can still delay subsequent scheduled work until it returns.
+
+`PeriodicTimer` coalesces ticks that occur while the scheduler is busy. Consequently, this design does not guarantee that every scheduled occurrence produces an extract, nor does it provide a hard timeout for a non-cooperative provider.
+
+Future work to enhance responsiveness could include enforcing a "timer" on GetTradesAsync that includes a timeout as well as respecting the cancellation token, thus allowing CancellationToken propagation as well ensure that the method doesn't consume all of a clocks' tick time.
+
+## Trade aggregation and local time
+
+`TradesAggregatorHelper` sums volumes by the trade period's 1-based period number, independent of array ordering. Trades in one aggregation must have the same delivery date. Missing period numbers up to the largest period are emitted with a zero volume; empty trade collections or collections with no periods produce no data rows.
+
+Period 1 starts at 23:00 Europe/London on the calendar day before the delivery date. The helper converts this local start to UTC and advances one hour in UTC for each period, then maps each period back to London wall-clock time. This models daylight-saving transitions: spring-forward delivery days can have 23 periods, while fall-back days can have 25, including two chronological periods that both display as 01:00.
+
+## CSV output
+
+`ReportWriter` builds a filename using the current London time:
+
+```text
+PowerPosition_YYYYMMDD_HHMM.csv
+```
+
+The formatter emits the header `Local Time,Volume` followed by one row per aggregated period. The writer creates the temporary and destination directories, writes the CSV to the temporary path, copies it to the destination with overwrite enabled, then deletes the temporary file. The file-system abstraction propagates I/O failures; they are logged by the report service/scheduler and can trigger retries.
+
+The process of writing to the temp folder and "moving" the final file to the final destination file ensures that the file is not opened by an application while it is being created, locking the file.
+An alternative to this process can be to combine the entire output of the AggregatedPeriodCsvFormatter *Format* method into a single string and WRITE that, which could reduce the time the file is open.
+
+The *Axpo.PowerIntraDayReport.Writers* class could easily be renamed to "Sinks" and implement an IReportWriter writer (or perhaps "IReportSink") that could write the same data to other types of media, such as a DB or write to an Azure Bus topic to allow other systems to consume these aggregates.
+
+## Configuration
+
+The shipped `appsettings.json` defines:
+
+| Key | Purpose |
+| --- | --- |
+| `ReportingInterval` | Scheduled interval and per-run cancellation time limit, in minutes. |
+| `RetryIntervalSeconds` | Delay between retries after a report failure. |
+| `RetryCount` | Maximum retries for a failed scheduled report. |
+| `ReportFilePath` | Destination directory for completed CSV reports. |
+| `TempFilePath` | Directory used while creating a report before copying it to the destination. |
+| `Logging` | Default and framework/application log levels. |
+
+The scheduler validates that configured intervals are positive and that retry count is at least one. The report service validates that both configured paths are non-empty.

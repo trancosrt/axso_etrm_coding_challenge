@@ -45,6 +45,42 @@ namespace Axpo.PowerIntraDayReport.Tests
         }
 
         [Test]
+        public async Task ExecuteAsync_RunTimeoutIsHandledAndNextScheduledRunStarts()
+        {
+            var secondRunStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var service = new Mock<IReportGeneratorService>(MockBehavior.Strict);
+            var attemptCount = 0;
+
+            service
+                .Setup(s => s.GenerateReportAsync(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+                .Returns<DateTime, CancellationToken>((_, cancellationToken) =>
+                {
+                    var attempt = Interlocked.Increment(ref attemptCount);
+                    if (attempt == 1)
+                    {
+                        return Task.Delay(Timeout.Infinite, cancellationToken);
+                    }
+
+                    secondRunStarted.TrySetResult();
+                    return Task.CompletedTask;
+                });
+
+            var configuration = CreateConfiguration();
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var scheduler = CreateScheduler(
+                configuration,
+                service.Object,
+                reportingInterval: TimeSpan.FromMilliseconds(50));
+
+            await scheduler.StartAsync(cancellation.Token);
+            await secondRunStarted.Task.WaitAsync(cancellation.Token);
+
+            Assert.That(Volatile.Read(ref attemptCount), Is.AtLeast(2));
+
+            await scheduler.StopAsync(CancellationToken.None);
+        }
+
+        [Test]
         public async Task ExecuteAsync_SecondFailureStillAllowsPeriodicTicks()
         {
             var callCount = 0;

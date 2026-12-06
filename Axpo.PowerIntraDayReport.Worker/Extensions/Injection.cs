@@ -1,7 +1,6 @@
 using Axpo.PowerIntraDayReport.Services.Extensions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 
 namespace Axpo.PowerIntraDayReport.Worker.Extensions
 {
@@ -12,7 +11,6 @@ namespace Axpo.PowerIntraDayReport.Worker.Extensions
             IConfiguration configuration)
         {
             services.AddServices(configuration);
-
             services.AddHostedService<Scheduler>();
 
             return services;
